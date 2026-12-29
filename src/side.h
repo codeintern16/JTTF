@@ -5,7 +5,6 @@
 struct Record {
     std::string path;
     double score;
-    long long timestamp;
 };
 
 int getFuzzyScore(const std::string& query, const std::string& path);

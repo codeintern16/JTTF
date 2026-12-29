@@ -1,8 +1,6 @@
 #include "side.h"
 
-#include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdlib>
 #include <cerrno>
 #include <filesystem>
@@ -96,13 +94,7 @@ string searchFallback(const string& query) {
     return result;
 }
 
-// 3. 取得 UNIX 時間 (秒)
-long long getCurrentTime() {
-    return chrono::duration_cast<chrono::seconds>(
-        chrono::system_clock::now().time_since_epoch()).count();
-}
-
-// 4. 載入並反序列化歷史紀錄
+// 3. 載入並反序列化歷史紀錄（每行格式：路徑|分數）
 vector<Record> loadFrecencyHistory() {
     vector<Record> records;
     string hist = historyPath();
@@ -112,14 +104,13 @@ vector<Record> loadFrecencyHistory() {
     string line;
 
     while (getline(file, line)) {
-        size_t pos1 = line.find('|');
-        size_t pos2 = line.rfind('|');
-        if (pos1 != string::npos && pos1 != pos2) {
+        // 從行尾找分隔符，路徑本身含有 '|' 也能正確讀回
+        size_t pos = line.rfind('|');
+        if (pos != string::npos) {
             try {
                 Record r;
-                r.path = line.substr(0, pos1);
-                r.score = stod(line.substr(pos1 + 1, pos2 - pos1 - 1));
-                r.timestamp = stoll(line.substr(pos2 + 1));
+                r.path = line.substr(0, pos);
+                r.score = stod(line.substr(pos + 1));
                 records.push_back(r);
             } catch (...) {}
         }
@@ -127,7 +118,7 @@ vector<Record> loadFrecencyHistory() {
     return records;
 }
 
-// 5. 原子寫入歷史檔（先寫暫存檔，再 rename 覆蓋）
+// 4. 原子寫入歷史檔（先寫暫存檔，再 rename 覆蓋）
 bool saveFrecencyHistory(const vector<Record>& records) {
     string hist = historyPath();
     if (hist.empty()) return false;
@@ -138,7 +129,7 @@ bool saveFrecencyHistory(const vector<Record>& records) {
         ofstream out(tmp, ios::trunc);
         if (!out) return false;
         for (const auto& r : records) {
-            out << r.path << "|" << r.score << "|" << r.timestamp << "\n";
+            out << r.path << "|" << r.score << "\n";
         }
         out.flush();
         if (!out) {
@@ -157,30 +148,20 @@ bool saveFrecencyHistory(const vector<Record>& records) {
     return true;
 }
 
-// 6. 更新分數、老化衰減、寫回檔案
+// 5. 更新分數、寫回檔案
 void addOrUpdateHistory(const string& path) {
     auto records = loadFrecencyHistory();
     bool found = false;
-    long long now = getCurrentTime();
-
-    // 全體先老化衰減 5%
-    for (auto& r : records) r.score *= 0.95;
 
     // 命中的目標加上完整的 10 分
     for (auto& r : records) {
         if (r.path == path) {
             r.score += 10.0;
-            r.timestamp = now;
             found = true;
             break;
         }
     }
-    if (!found) records.push_back({path, 10.0, now});
-
-    // 分數過低的紀錄直接淘汰
-    records.erase(remove_if(records.begin(), records.end(),
-                            [](const Record& r) { return r.score < 1.0; }),
-                  records.end());
+    if (!found) records.push_back({path, 10.0});
 
     saveFrecencyHistory(records);
 }
